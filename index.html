@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Charity Product Canvas</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: #F7FAFE;
+    color: #2D3748;
+    -webkit-font-smoothing: antialiased;
+  }
+  #root { min-height: 100vh; }
+
+  /* ── Editable field styles ────────────────────────────── */
+  .editable-field {
+    width: 100%;
+    border: 1.5px dashed #CBD5E0;
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.6;
+    color: #2D3748;
+    background: #FAFBFC;
+    resize: vertical;
+    transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+    outline: none;
+    min-height: 60px;
+  }
+  .editable-field:focus {
+    border-color: #2271B3;
+    box-shadow: 0 0 0 3px rgba(34,113,179,0.12);
+    background: #fff;
+  }
+  .editable-field::placeholder { color: #A0AEC0; font-style: italic; }
+  .editable-field.single-line { min-height: unset; resize: none; overflow: hidden; }
+  .editable-field.filled { border-style: solid; border-color: #E2E8F0; background: #fff; }
+
+  /* ── OKR row styling ──────────────────────────────────── */
+  .okr-row { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
+  .okr-label { font-size: 11px; font-weight: 700; color: #2271B3; min-width: 36px; padding-top: 11px; flex-shrink: 0; }
+  .okr-row .editable-field { min-height: 38px; }
+
+  /* ── Responsive ───────────────────────────────────────── */
+  @media (max-width: 768px) {
+    .grid-2col { grid-template-columns: 1fr !important; }
+    .header-flex { flex-direction: column !important; gap: 8px !important; }
+    .header-right { text-align: left !important; }
+    .export-bar { flex-direction: column !important; gap: 8px !important; }
+    .export-bar button, .export-bar label { width: 100% !important; }
+  }
+
+  /* ── Button styles ────────────────────────────────────── */
+  .btn-export {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 10px 22px; border: none; border-radius: 8px;
+    font-family: inherit; font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: all 0.2s;
+  }
+  .btn-export:hover { filter: brightness(1.08); transform: translateY(-1px); }
+  .btn-export:active { transform: translateY(0); }
+  .btn-primary { background: #1A3263; color: white; }
+  .btn-secondary { background: white; color: #1A3263; border: 2px solid #E2E8F0; }
+  .btn-secondary:hover { border-color: #2271B3; }
+  .btn-clear { background: #FFF5F5; color: #C53030; border: 2px solid #FED7D7; }
+  .btn-clear:hover { border-color: #FC8181; background: #FED7D7; }
+
+  /* ── Loading overlay ──────────────────────────────────── */
+  .pdf-overlay {
+    position: fixed; inset: 0;
+    background: rgba(26,50,99,0.7);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 9999; backdrop-filter: blur(4px);
+  }
+  .pdf-overlay-box {
+    background: white; border-radius: 16px;
+    padding: 32px 48px; text-align: center;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+  }
+  .spinner {
+    width: 40px; height: 40px;
+    border: 4px solid #E2E8F0; border-top-color: #2271B3;
+    border-radius: 50%; animation: spin 0.8s linear infinite;
+    margin: 0 auto 16px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* ══════════════════════════════════════════════════════════
+     PDF POSTER VIEW — compact single-page poster layout
+     ══════════════════════════════════════════════════════════ */
+  .pdf-render-root {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    width: 1400px;
+    background: #F7FAFE;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    color: #2D3748;
+    z-index: -1;
+  }
+  .pdf-header {
+    background: #1A3263;
+    padding: 16px 24px 14px;
+    border-bottom: 4px solid #F0AB00;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .pdf-header h1 {
+    margin: 0; font-size: 22px; font-weight: 800; color: white;
+    font-family: Georgia, serif; letter-spacing: -0.5px;
+  }
+  .pdf-header .sub { margin: 3px 0 0; font-size: 10px; color: #A0B4CC; }
+  .pdf-header .author { font-size: 12px; font-weight: 600; color: #A0B4CC; text-align: right; }
+
+  .pdf-body { padding: 10px 16px 8px; }
+
+  .pdf-card {
+    background: white;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.07);
+  }
+  .pdf-card-header {
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .pdf-card-icon {
+    width: 26px; height: 26px;
+    border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .pdf-card-icon svg { width: 14px; height: 14px; }
+  .pdf-card-num {
+    font-size: 16px; font-weight: 800;
+    line-height: 1; font-family: Georgia, serif;
+    opacity: 0.2;
+  }
+  .pdf-card-title {
+    font-size: 12px; font-weight: 700;
+    font-family: Georgia, serif;
+    margin: 0;
+  }
+  .pdf-card-subtitle {
+    font-size: 8.5px;
+    margin: 1px 0 0;
+    opacity: 0.75;
+    line-height: 1.2;
+  }
+  .pdf-card-body { padding: 6px 12px 8px; }
+
+  .pdf-field { margin-bottom: 5px; }
+  .pdf-field:last-child { margin-bottom: 0; }
+  .pdf-field-label {
+    font-size: 8px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.8px;
+    color: #4A5568; margin-bottom: 2px;
+  }
+  .pdf-field-value {
+    font-size: 9.5px; line-height: 1.5; color: #2D3748;
+    padding: 4px 8px;
+    background: #F7FAFE;
+    border-left: 2.5px solid;
+    border-radius: 0 4px 4px 0;
+    min-height: 14px;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+  .pdf-field-empty {
+    font-style: italic; color: #A0AEC0;
+    background: #FAFBFC;
+    border-left-color: #E2E8F0 !important;
+    padding: 3px 8px;
+  }
+
+  .pdf-okr-group { margin-bottom: 6px; }
+  .pdf-okr-group:last-child { margin-bottom: 0; }
+  .pdf-okr-obj-label {
+    font-size: 8px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 1px;
+    margin-bottom: 3px;
+  }
+  .pdf-okr-obj-value {
+    font-size: 10px; font-weight: 600; color: #1A3263;
+    padding: 3px 8px;
+    background: #F0F4FF;
+    border-left: 2.5px solid #1A3263;
+    border-radius: 0 4px 4px 0;
+    margin-bottom: 4px;
+  }
+  .pdf-kr-row {
+    display: flex; align-items: flex-start; gap: 5px;
+    margin-bottom: 2px; padding-left: 8px;
+  }
+  .pdf-kr-label {
+    font-size: 8px; font-weight: 700; color: #2271B3;
+    min-width: 28px; padding-top: 1px;
+  }
+  .pdf-kr-value {
+    font-size: 9px; color: #2D3748; line-height: 1.4;
+    flex: 1;
+  }
+
+  .pdf-footer {
+    text-align: center; padding: 8px 0 4px;
+    border-top: 2px solid #E2E8F0; margin: 4px 16px 0;
+  }
+  .pdf-footer p { font-size: 8.5px; color: #718096; font-style: italic; margin: 0; }
+  .pdf-footer .author { font-size: 8px; color: #A0AEC0; margin-top: 2px; }
+
+  /* Poster grid — compact, dense layout */
+  .pdf-grid { display: grid; gap: 8px; margin-bottom: 8px; }
+  .pdf-grid-full { grid-template-columns: 1fr; }
+  .pdf-grid-top { grid-template-columns: 1fr 1fr 1fr; }
+  .pdf-grid-mid { grid-template-columns: 1fr 1fr 1fr; }
+  .pdf-grid-bot { grid-template-columns: 1fr; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useRef, useCallback, useEffect } = React;
+
+/* ══════════════════════════════════════════════════════════════
+   SECTION DEFINITIONS
+   ══════════════════════════════════════════════════════════════ */
+const SECTIONS = [
+  {
+    id: "product-name", num: "01", title: "Product Name",
+    subtitle: "Define the identity and positioning of your charity product",
+    color: "#1A3263", icon: "tag",
+    fields: [
+      { key: "name", label: "Product Name", placeholder: "e.g. Dementia Connect Online Portal", singleLine: true },
+      { key: "tagline", label: "Tagline / One-Liner", placeholder: "A short, memorable description of what this product does and who it's for", singleLine: true },
+    ]
+  },
+  {
+    id: "vision", num: "02", title: "Vision",
+    subtitle: "Articulate the long-term aspirational future this product is working towards",
+    color: "#2271B3", icon: "eye",
+    fields: [
+      { key: "vision_statement", label: "Vision Statement", placeholder: "Describe the world you want to create. What does success look like in 3-5 years if this product fully delivers on its promise?" },
+      { key: "mission_alignment", label: "Mission Alignment", placeholder: "How does this product directly support the charity's core mission and strategic goals?" },
+      { key: "beneficiary_impact", label: "Beneficiary Impact", placeholder: "What transformative change will beneficiaries experience as a result of this product?" },
+    ]
+  },
+  {
+    id: "key-metrics", num: "03", title: "Key Metrics",
+    subtitle: "Identify the measures that will tell you whether this product is succeeding",
+    color: "#3589C8", icon: "chart",
+    fields: [
+      { key: "north_star", label: "North Star Metric", placeholder: "The single most important measure of product success (e.g. monthly active beneficiaries served)", singleLine: true },
+      { key: "leading", label: "Leading Indicators", placeholder: "Early signals that predict future success (e.g. sign-up completion rate, first-week engagement, referral rate)" },
+      { key: "lagging", label: "Lagging / Impact Measures", placeholder: "Long-term outcome metrics (e.g. improved wellbeing scores, reduced isolation, increased independence)" },
+      { key: "guardrails", label: "Guardrail Metrics", placeholder: "Health checks to ensure you're not causing harm while pursuing growth (e.g. accessibility compliance, data quality, support ticket volume)" },
+    ]
+  },
+  {
+    id: "user-voice", num: "04", title: "User Voice",
+    subtitle: "Capture real insights, needs, and feedback from the people who use or will use this product",
+    color: "#4A9FD9", icon: "people",
+    fields: [
+      { key: "personas", label: "Key Personas / User Segments", placeholder: "Who are the primary users? (e.g. people living with dementia, carers, healthcare professionals, volunteers)" },
+      { key: "needs", label: "Unmet Needs & Pain Points", placeholder: "What are the biggest frustrations, barriers, or gaps users experience today?" },
+      { key: "quotes", label: "User Quotes / Verbatim Insights", placeholder: "Include real quotes from user research, surveys, or co-creation sessions that capture the user's voice" },
+      { key: "satisfaction", label: "Current Satisfaction (NPS / CSAT)", placeholder: "What do existing satisfaction scores or sentiment data tell you about user experience?" },
+    ]
+  },
+  {
+    id: "investment", num: "05", title: "Investment Summary",
+    subtitle: "Outline the resources, budget, and timeline required to deliver this product",
+    color: "#F0AB00", icon: "money", textDark: true,
+    fields: [
+      { key: "team", label: "Team & Capacity", placeholder: "Who is working on this? What roles and how much capacity is allocated? (e.g. 1 PM, 2 Engineers, 0.5 Designer)" },
+      { key: "budget", label: "Budget & Funding", placeholder: "Total budget allocation and funding sources (e.g. core funding, restricted grant, partnership)" },
+      { key: "timeline", label: "Timeline & Milestones", placeholder: "Key delivery dates, phases, and milestones (e.g. Discovery: Q1, Beta: Q2, Launch: Q3 2026)" },
+      { key: "roi", label: "Expected Return / Social Value", placeholder: "What is the anticipated return on investment? Consider social return (SROI), cost savings, or reach targets" },
+    ]
+  },
+  {
+    id: "hypothesis", num: "06", title: "Hypothesis",
+    subtitle: "State your testable assumptions about what will drive the desired outcomes",
+    color: "#D35400", icon: "lightbulb",
+    fields: [
+      { key: "believe", label: "We Believe That...", placeholder: "State the core assumption — what action or change do you believe will make a difference?" },
+      { key: "result", label: "Will Result In...", placeholder: "What outcome do you expect? Be specific about the change you anticipate for users or the organisation" },
+      { key: "know_when", label: "We'll Know This Is True When...", placeholder: "Define the measurable signal or evidence that will validate or invalidate this hypothesis" },
+      { key: "risks", label: "Key Risks & Assumptions", placeholder: "What could go wrong? What assumptions are you making that need to be tested?" },
+    ]
+  },
+  {
+    id: "okr", num: "07", title: "Objectives & Key Results",
+    subtitle: "Set ambitious objectives with measurable key results to track progress and impact",
+    color: "#1A3263", icon: "target", isOKR: true,
+    objectives: [
+      { key: "obj1", label: "Objective 1", placeholder: "A qualitative, inspirational goal (e.g. Make it effortless for carers to find local support)", krs: [
+        { key: "kr1_1", label: "KR 1.1", placeholder: "Measurable result (e.g. Increase directory searches by 40%)" },
+        { key: "kr1_2", label: "KR 1.2", placeholder: "Measurable result (e.g. Achieve 85% task completion rate)" },
+        { key: "kr1_3", label: "KR 1.3", placeholder: "Measurable result (e.g. Reduce time-to-find support from 15 to 5 mins)" },
+      ]},
+      { key: "obj2", label: "Objective 2", placeholder: "A qualitative, inspirational goal", krs: [
+        { key: "kr2_1", label: "KR 2.1", placeholder: "Measurable result" },
+        { key: "kr2_2", label: "KR 2.2", placeholder: "Measurable result" },
+        { key: "kr2_3", label: "KR 2.3", placeholder: "Measurable result" },
+      ]},
+      { key: "obj3", label: "Objective 3", placeholder: "A qualitative, inspirational goal", krs: [
+        { key: "kr3_1", label: "KR 3.1", placeholder: "Measurable result" },
+        { key: "kr3_2", label: "KR 3.2", placeholder: "Measurable result" },
+        { key: "kr3_3", label: "KR 3.3", placeholder: "Measurable result" },
+      ]},
+    ]
+  },
+];
+
+/* ══════════════════════════════════════════════════════════════
+   SVG ICON STRINGS (for the PDF render view, plain HTML)
+   ══════════════════════════════════════════════════════════════ */
+const iconSVGs = {
+  tag: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>',
+  eye: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
+  chart: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
+  people: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>',
+  money: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1A3263" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>',
+  lightbulb: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0018 8 6 6 0 006 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 019 14"/></svg>',
+  target: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
+};
+
+/* ══════════════════════════════════════════════════════════════
+   REACT ICONS (for the interactive form)
+   ══════════════════════════════════════════════════════════════ */
+const icons = {
+  tag: () => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>,
+  eye: () => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>,
+  chart: () => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>,
+  people: () => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>,
+  money: () => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>,
+  lightbulb: () => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0018 8 6 6 0 006 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 019 14"/></svg>,
+  target: () => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>,
+  download: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>,
+  trash: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>,
+  save: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>,
+};
+
+/* ══════════════════════════════════════════════════════════════
+   EDITABLE FIELD COMPONENT
+   ══════════════════════════════════════════════════════════════ */
+function EditableField({ value, onChange, placeholder, singleLine, label }) {
+  const ref = useRef(null);
+  const autoResize = useCallback(() => {
+    const el = ref.current;
+    if (el && singleLine) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
+  }, [singleLine]);
+  useEffect(() => { autoResize(); }, [value, autoResize]);
+
+  return (
+    <div style={{ marginBottom: 12 }}>
+      {label && <div style={{ fontSize: 11, fontWeight: 700, color: '#4A5568', marginBottom: 5, textTransform: 'uppercase', letterSpacing: 1 }}>{label}</div>}
+      <textarea ref={ref}
+        className={`editable-field ${singleLine ? 'single-line' : ''} ${value ? 'filled' : ''}`}
+        value={value} onChange={(e) => onChange(e.target.value)} onInput={autoResize}
+        placeholder={placeholder} rows={singleLine ? 1 : 3}
+      />
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════
+   SECTION CARD COMPONENT (interactive form)
+   ══════════════════════════════════════════════════════════════ */
+function SectionCard({ section, data, onChange }) {
+  const Icon = icons[section.icon];
+  return (
+    <div className="section-card" style={{ background: 'white', borderRadius: 12, overflow: 'hidden', boxShadow: '0 2px 12px rgba(0,0,0,0.06)', animation: 'fadeIn 0.4s ease' }}>
+      <div style={{ background: section.color, padding: '18px 24px', display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div style={{ width: 40, height: 40, borderRadius: 10, background: section.textDark ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: section.textDark ? '#1A3263' : 'white', flexShrink: 0 }}>
+          <Icon />
+        </div>
+        <div style={{ flex: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+            <span style={{ fontSize: 28, fontWeight: 800, color: section.textDark ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.2)', lineHeight: 1, fontFamily: 'Georgia, serif' }}>{section.num}</span>
+            <h2 style={{ fontSize: 17, fontWeight: 700, margin: 0, color: section.textDark ? '#1A3263' : 'white', fontFamily: 'Georgia, serif' }}>{section.title}</h2>
+          </div>
+          <p style={{ fontSize: 12, margin: '4px 0 0', lineHeight: 1.4, color: section.textDark ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.75)' }}>{section.subtitle}</p>
+        </div>
+      </div>
+      <div style={{ padding: '20px 24px 16px' }}>
+        {section.isOKR ? section.objectives.map((obj, oi) => (
+          <div key={obj.key} style={{ marginBottom: oi < section.objectives.length - 1 ? 20 : 0, paddingBottom: oi < section.objectives.length - 1 ? 20 : 0, borderBottom: oi < section.objectives.length - 1 ? '1px solid #EDF2F7' : 'none' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: section.color, textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 8 }}>{obj.label}</div>
+            <textarea className={`editable-field single-line ${data[obj.key] ? 'filled' : ''}`} value={data[obj.key] || ''} onChange={(e) => onChange(obj.key, e.target.value)} placeholder={obj.placeholder} rows={1} style={{ fontWeight: 600, marginBottom: 10 }} />
+            {obj.krs.map(kr => (
+              <div key={kr.key} className="okr-row">
+                <span className="okr-label">{kr.label}</span>
+                <textarea className={`editable-field single-line ${data[kr.key] ? 'filled' : ''}`} value={data[kr.key] || ''} onChange={(e) => onChange(kr.key, e.target.value)} placeholder={kr.placeholder} rows={1} style={{ flex: 1 }} />
+              </div>
+            ))}
+          </div>
+        )) : section.fields.map(field => (
+          <EditableField key={field.key} label={field.label} value={data[field.key] || ''} onChange={(val) => onChange(field.key, val)} placeholder={field.placeholder} singleLine={field.singleLine} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════
+   BUILD PDF HTML — generates a clean, designed HTML string
+   with no input boxes, full-strength colours, and proper layout
+   ══════════════════════════════════════════════════════════════ */
+function buildPdfHtml(data) {
+  const esc = (s) => s ? s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br/>') : '';
+
+  function fieldHtml(label, key, borderColor) {
+    const val = data[key];
+    const isEmpty = !val || !val.trim();
+    return `<div class="pdf-field">
+      <div class="pdf-field-label">${label}</div>
+      <div class="pdf-field-value ${isEmpty ? 'pdf-field-empty' : ''}" style="border-left-color: ${borderColor};">
+        ${isEmpty ? '<span style="color:#CBD5E0;">Not yet completed</span>' : esc(val)}
+      </div>
+    </div>`;
+  }
+
+  function cardHtml(section) {
+    const textColor = section.textDark ? '#1A3263' : 'white';
+    const subColor = section.textDark ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.75)';
+    const numColor = section.textDark ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.2)';
+    const iconBg = section.textDark ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.15)';
+    const svg = iconSVGs[section.icon] || '';
+
+    let bodyContent = '';
+    if (section.isOKR) {
+      bodyContent = section.objectives.map((obj, oi) => {
+        const objVal = data[obj.key];
+        const objEmpty = !objVal || !objVal.trim();
+        const krsHtml = obj.krs.map(kr => {
+          const krVal = data[kr.key];
+          const krEmpty = !krVal || !krVal.trim();
+          return `<div class="pdf-kr-row">
+            <span class="pdf-kr-label">${kr.label}</span>
+            <span class="pdf-kr-value" style="color: ${krEmpty ? '#CBD5E0' : '#2D3748'}; font-style: ${krEmpty ? 'italic' : 'normal'};">
+              ${krEmpty ? 'Not yet defined' : esc(krVal)}
+            </span>
+          </div>`;
+        }).join('');
+
+        return `<div class="pdf-okr-group" style="${oi < section.objectives.length - 1 ? 'padding-bottom:10px; border-bottom:1px solid #EDF2F7;' : ''}">
+          <div class="pdf-okr-obj-label" style="color: ${section.color};">${obj.label}</div>
+          <div class="pdf-okr-obj-value" style="color: ${objEmpty ? '#CBD5E0' : '#1A3263'}; font-style: ${objEmpty ? 'italic' : 'normal'}; font-weight: ${objEmpty ? '400' : '600'};">
+            ${objEmpty ? 'Not yet defined' : esc(objVal)}
+          </div>
+          ${krsHtml}
+        </div>`;
+      }).join('');
+    } else {
+      bodyContent = section.fields.map(f => fieldHtml(f.label, f.key, section.color)).join('');
+    }
+
+    return `<div class="pdf-card">
+      <div class="pdf-card-header" style="background: ${section.color};">
+        <div class="pdf-card-icon" style="background: ${iconBg};">${svg}</div>
+        <div style="flex:1;">
+          <div style="display:flex; align-items:baseline; gap:8px;">
+            <span class="pdf-card-num" style="color: ${numColor};">${section.num}</span>
+            <h2 class="pdf-card-title" style="color: ${textColor};">${section.title}</h2>
+          </div>
+          <p class="pdf-card-subtitle" style="color: ${subColor};">${section.subtitle}</p>
+        </div>
+      </div>
+      <div class="pdf-card-body">${bodyContent}</div>
+    </div>`;
+  }
+
+  return `
+    <div class="pdf-header">
+      <div>
+        <h1>Charity Product Canvas</h1>
+        <p class="sub">A strategic framework for defining, validating, and measuring charity product impact</p>
+      </div>
+      <div class="author">Kjell Eldor, 2026</div>
+    </div>
+    <div class="pdf-body">
+      <div class="pdf-grid pdf-grid-full">${cardHtml(SECTIONS[0])}</div>
+      <div class="pdf-grid pdf-grid-top">
+        ${cardHtml(SECTIONS[1])}
+        ${cardHtml(SECTIONS[2])}
+        ${cardHtml(SECTIONS[3])}
+      </div>
+      <div class="pdf-grid pdf-grid-mid">
+        ${cardHtml(SECTIONS[4])}
+        ${cardHtml(SECTIONS[5])}
+        ${cardHtml(SECTIONS[6])}
+      </div>
+    </div>
+    <div class="pdf-footer">
+      <p>Charity Product Canvas — a structured approach to defining product strategy and measuring social impact.</p>
+      <p class="author">Kjell Eldor, 2026</p>
+    </div>
+  `;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   MAIN APP
+   ══════════════════════════════════════════════════════════════ */
+function App() {
+  const [data, setData] = useState(() => {
+    try { const saved = localStorage.getItem('charity-product-canvas'); return saved ? JSON.parse(saved) : {}; }
+    catch { return {}; }
+  });
+  const [exporting, setExporting] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const pdfRenderRef = useRef(null);
+
+  useEffect(() => {
+    try { localStorage.setItem('charity-product-canvas', JSON.stringify(data)); } catch {}
+  }, [data]);
+
+  const handleChange = useCallback((key, value) => { setData(prev => ({ ...prev, [key]: value })); }, []);
+
+  const handleClear = useCallback(() => {
+    if (confirm('Are you sure you want to clear all fields? This cannot be undone.')) setData({});
+  }, []);
+
+  const handleSave = useCallback(() => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const a = document.createElement('a');
+    a.href = url; a.download = 'charity-product-canvas-data.json'; a.click();
+    URL.revokeObjectURL(url); setSaved(true); setTimeout(() => setSaved(false), 2000);
+  }, [data]);
+
+  const handleExportPDF = useCallback(async () => {
+    setExporting(true);
+    await new Promise(r => setTimeout(r, 50));
+
+    try {
+      const container = pdfRenderRef.current;
+      if (!container) return;
+
+      // Inject the designed poster HTML into the hidden render container
+      container.innerHTML = buildPdfHtml(data);
+
+      // Move it on-screen (but behind everything) so html2canvas can capture it
+      container.style.left = '0';
+      container.style.zIndex = '-1';
+      container.style.position = 'absolute';
+      container.style.top = '0';
+
+      await new Promise(r => setTimeout(r, 300)); // let it paint
+
+      const canvas = await html2canvas(container, {
+        scale: 2.5,
+        useCORS: true,
+        backgroundColor: '#F7FAFE',
+        logging: false,
+        width: 1400,
+        windowWidth: 1400,
+      });
+
+      // Hide it again
+      container.style.left = '-9999px';
+      container.style.zIndex = '-1';
+
+      const imgData = canvas.toDataURL('image/jpeg', 0.95);
+      const { jsPDF } = window.jspdf;
+
+      // Single-page landscape A4 poster — scale to fit
+      const pdfW = 297, pdfH = 210, margin = 6;
+      const usableW = pdfW - margin * 2;
+      const usableH = pdfH - margin * 2;
+      const imgW = canvas.width / 2.5;  // actual CSS px
+      const imgH = canvas.height / 2.5;
+
+      // Scale to fit whichever dimension is the constraint
+      const scaleW = usableW / imgW;
+      const scaleH = usableH / imgH;
+      const scale = Math.min(scaleW, scaleH);
+
+      const finalW = imgW * scale;
+      const finalH = imgH * scale;
+
+      // Centre on the page
+      const offsetX = margin + (usableW - finalW) / 2;
+      const offsetY = margin + (usableH - finalH) / 2;
+
+      const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      pdf.addImage(imgData, 'JPEG', offsetX, offsetY, finalW, finalH);
+      pdf.save('Charity-Product-Canvas.pdf');
+    } catch (err) {
+      console.error('PDF export failed:', err);
+      alert('PDF export failed. Please try again.');
+    } finally {
+      setExporting(false);
+    }
+  }, [data]);
+
+  const filledCount = Object.values(data).filter(v => v && v.trim()).length;
+  const totalFields = SECTIONS.reduce((acc, s) => {
+    if (s.isOKR) return acc + s.objectives.length + s.objectives.reduce((a, o) => a + o.krs.length, 0);
+    return acc + s.fields.length;
+  }, 0);
+
+  return (
+    <div style={{ minHeight: '100vh', background: '#F7FAFE' }}>
+      {exporting && (
+        <div className="pdf-overlay">
+          <div className="pdf-overlay-box">
+            <div className="spinner" />
+            <div style={{ fontSize: 15, fontWeight: 600, color: '#1A3263' }}>Generating your designed PDF...</div>
+            <div style={{ fontSize: 12, color: '#718096', marginTop: 4 }}>This may take a moment</div>
+          </div>
+        </div>
+      )}
+
+      {/* Hidden PDF render target */}
+      <div ref={pdfRenderRef} className="pdf-render-root" />
+
+      {/* HEADER */}
+      <div style={{ background: 'linear-gradient(135deg, #1A3263 0%, #1E3A6E 60%, #234785 100%)', padding: '28px 24px 24px', borderBottom: '4px solid #F0AB00' }}>
+        <div className="header-flex" style={{ maxWidth: 1200, margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 28, fontWeight: 800, color: 'white', fontFamily: 'Georgia, serif', letterSpacing: -0.5 }}>Charity Product Canvas</h1>
+            <p style={{ margin: '6px 0 0', fontSize: 13, color: '#A0B4CC' }}>A strategic framework for defining, validating, and measuring charity product impact</p>
+          </div>
+          <div className="header-right" style={{ textAlign: 'right', paddingTop: 4, flexShrink: 0 }}>
+            <div style={{ fontSize: 15, fontWeight: 600, color: '#A0B4CC' }}>Kjell Eldor, 2026</div>
+            <div style={{ fontSize: 11, color: '#607A94', marginTop: 2 }}>{filledCount} / {totalFields} fields completed</div>
+          </div>
+        </div>
+      </div>
+
+      {/* TOOLBAR */}
+      <div className="no-print" style={{ background: 'white', borderBottom: '1px solid #E2E8F0', padding: '12px 24px' }}>
+        <div className="export-bar" style={{ maxWidth: 1200, margin: '0 auto', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <button className="btn-export btn-primary" onClick={handleExportPDF}>{icons.download()} Export as PDF</button>
+          <button className="btn-export btn-secondary" onClick={handleSave}>{icons.save()} {saved ? 'Saved!' : 'Save Data'}</button>
+          <button className="btn-export btn-clear" onClick={handleClear}>{icons.trash()} Clear All</button>
+          <div style={{ flex: 1 }} />
+          <label className="btn-export btn-secondary" style={{ cursor: 'pointer' }}>
+            {icons.save()} Load Data
+            <input type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => {
+              const file = e.target.files[0]; if (!file) return;
+              const reader = new FileReader();
+              reader.onload = (ev) => { try { setData(JSON.parse(ev.target.result)); } catch { alert('Invalid file format'); } };
+              reader.readAsText(file); e.target.value = '';
+            }} />
+          </label>
+        </div>
+      </div>
+
+      {/* FORM CONTENT */}
+      <div style={{ maxWidth: 1200, margin: '0 auto', padding: '24px 24px 40px' }}>
+        <div style={{ marginBottom: 16 }}><SectionCard section={SECTIONS[0]} data={data} onChange={handleChange} /></div>
+        <div className="grid-2col" style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 16, marginBottom: 16 }}>
+          <SectionCard section={SECTIONS[1]} data={data} onChange={handleChange} />
+          <SectionCard section={SECTIONS[2]} data={data} onChange={handleChange} />
+        </div>
+        <div className="grid-2col" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
+          <SectionCard section={SECTIONS[3]} data={data} onChange={handleChange} />
+          <SectionCard section={SECTIONS[4]} data={data} onChange={handleChange} />
+        </div>
+        <div className="grid-2col" style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: 16, marginBottom: 16 }}>
+          <SectionCard section={SECTIONS[5]} data={data} onChange={handleChange} />
+          <SectionCard section={SECTIONS[6]} data={data} onChange={handleChange} />
+        </div>
+        <div style={{ textAlign: 'center', padding: '20px 0 8px', borderTop: '2px solid #E2E8F0', marginTop: 8 }}>
+          <p style={{ fontSize: 12, color: '#718096', fontStyle: 'italic', margin: 0 }}>Charity Product Canvas — a structured approach to defining product strategy and measuring social impact.</p>
+          <p style={{ fontSize: 11, color: '#A0AEC0', marginTop: 4 }}>Kjell Eldor, 2026</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
